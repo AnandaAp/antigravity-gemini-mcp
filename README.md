@@ -1,0 +1,76 @@
+# antigravity-gemini-mcp
+
+Cross-platform Rust MCP (Model Context Protocol) server and two-way bridge connecting Antigravity, Gemini clients, and local workspaces over HTTP + OAuth 2.1 (PKCE) or stdio.
+
+## Features
+
+- **Zero external runtime dependencies**: single Rust binary (and embeddable `rlib` / `staticlib` library crate).
+- **Auto-configured on first run**: generates `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, and `MCP_ENDPOINT_KEY` using the OS CSPRNG (`getrandom`) and stores them in a private platform-native directory.
+- **Dynamic platform & network detection**: resolves OS-native data directories, shells, and local Tailscale IPv4 addresses automatically.
+- **Cargo feature gates**:
+  - `default = ["shell", "antigravity"]`
+  - `shell`: enables `run_terminal_command`
+  - `antigravity`: enables `antigravity_*` Language Server RPC & transcript tools
+  - `--no-default-features`: builds with file + bridge tools only (ideal for sandboxed mobile embedding)
+
+## First-Run Auto-Configuration
+
+When started without an existing `.env`, `antigravity-gemini-mcp` creates its state directory and `.env` automatically with private permissions:
+
+| Platform | Default State Directory |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\antigravity-gemini-mcp` |
+| macOS | `$HOME/Library/Application Support/antigravity-gemini-mcp` |
+| Linux / Android (Termux) | `$XDG_DATA_HOME/antigravity-gemini-mcp` or `$HOME/.local/share/antigravity-gemini-mcp` |
+| iOS (embedded lib) | `$HOME/Library/Application Support/antigravity-gemini-mcp` |
+
+Override with `ENV_PATH`, `DATA_DIR`, or other variables documented in [`.env.example`](.env.example).
+
+## CLI Usage
+
+```text
+antigravity-gemini-mcp [OPTIONS]
+```
+
+- **(no flags)**: starts the HTTP + OAuth 2.1 MCP server (binds `127.0.0.1:3847` plus detected Tailscale IPv4 unless `HOST` is overridden).
+- `--stdio`: runs the stdio MCP bridge (for local MCP hosts such as Antigravity).
+- `--sync-env`: reads `ANTIGRAVITY_LS_ADDRESS`, `ANTIGRAVITY_CSRF_TOKEN`, and optional `ANTIGRAVITY_PROJECT_ID` from the environment and persists `antigravity_state.json`.
+- `--print-plugin-config`: prints a ready-to-paste `mcp_config.json` snippet populated with the current executable and platform paths.
+- `-h`, `--help`: displays CLI usage.
+- `-V`, `--version`: prints crate name and version.
+
+## Platform Notes
+
+### Windows, Linux & macOS
+
+Build and run natively:
+
+```sh
+cargo build --release
+./target/release/antigravity-gemini-mcp --print-plugin-config
+```
+
+On Windows `run_terminal_command` executes via `powershell.exe` (`-NoProfile -NonInteractive -Command`) and cleans up timed-out process trees with `taskkill`. On Linux and macOS it uses `$SHELL` (when executable) or `/bin/sh -c`.
+
+### Android (Termux + Native Rust Library)
+
+- **Termux CLI**: compile for `aarch64-linux-android` (or directly inside Termux with `cargo build --release`). Shell resolution checks `$PREFIX/bin/sh`, `$SHELL`, and `/system/bin/sh`.
+- **Native Android App**: link the `staticlib` / `rlib` crate and invoke `antigravity_gemini_mcp::run_server()` or `antigravity_gemini_mcp::run_stdio()` from your Tokio runtime.
+
+### iOS
+
+The iOS app sandbox does not allow spawning arbitrary background shell daemons or child subprocesses. On iOS:
+
+1. **Embedded Rust library**: build with `cargo build --release --lib --no-default-features --target aarch64-apple-ios` to produce `libantigravity_gemini_mcp.a` (file + two-way bridge + OAuth HTTP core without shell/local-RPC dependencies). If compiled with `shell`, `run_terminal_command` gracefully reports that shell execution is unsupported in the iOS sandbox.
+2. **Remote MCP client**: connect iOS clients to a desktop/server instance of `antigravity-gemini-mcp` exposed over Cloudflare Tunnel (`PUBLIC_BASE_URL` / `ALLOWED_HOSTS`) or Tailscale.
+
+## Security Architecture
+
+- **OAuth 2.1 + PKCE (`S256`)**: enforces strict redirect URI allowlisting (exact HTTPS allowlist + loopback `127.0.0.1` / `localhost` for public PKCE clients), disables dynamic client registration (`/oauth/register` returns `403`), and binds sessions to token hashes.
+- **Hashed Tokens at Rest**: access and refresh tokens in `oauth_tokens.json` are stored as SHA-256 hashes (schema v2) with refresh token rotation and family revocation on reuse detection.
+- **Consent & Brute-Force Protection**: `/oauth/authorize` sets `X-Frame-Options: DENY`, strict CSP (`default-src 'none'`), `SameSite=Strict; HttpOnly` CSRF cookies, and requires `MCP_ENDPOINT_KEY`; `/oauth/authorize`, `/oauth/token`, and `/mcp` enforce per-client rate limiting (`429` + `Retry-After: 60`).
+- **Filesystem & Process Safety**: private files and directories are locked down via `icacls` (Windows) or `0o700`/`0o600` (Unix), written atomically with OS file locks, and protected configuration/data directories are blocked from `read_local_file`, `write_local_file`, `list_directory`, and `cwd` traversal.
+
+## License
+
+[MIT](LICENSE)
