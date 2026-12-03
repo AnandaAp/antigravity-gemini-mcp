@@ -17,7 +17,11 @@ Cross-platform Rust MCP (Model Context Protocol) server and two-way bridge conne
 
 No personal hostnames, paths, or secrets are hardcoded in this repository, and `.env` is gitignored.
 
-1. **Copy the template and customize for your device/domain** (if cloning or running from a release folder):
+1. **Install a verified pre-built binary from GitHub Releases** (recommended — avoids multi-gigabyte local Cargo `target/` caches):
+
+   Download the archive for your OS/architecture from the [Releases](../../releases) page (or via `gh release download <tag>`), extract it to a local directory outside cloud-synced storage (e.g., `%LOCALAPPDATA%\antigravity-gemini-mcp\bin` on Windows or `~/.local/bin` on Linux/macOS).
+
+2. **Copy the template and customize for your device/domain** (if cloning or running from a release folder):
 
    ```sh
    cp .env.example .env
@@ -25,7 +29,7 @@ No personal hostnames, paths, or secrets are hardcoded in this repository, and `
 
    Edit `.env` with your own values (`PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `DEFAULT_CWD`, `ANTIGRAVITY_APP_DATA_DIR`, `ALLOWED_REDIRECT_URIS`). Leave `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, and `MCP_ENDPOINT_KEY` unset — they are generated automatically on first run.
 
-2. **How `.env` is loaded and stored**:
+3. **How `.env` is loaded and stored**:
 
    - If `ENV_PATH` is set (e.g., `ENV_PATH=/path/to/.env`), that file is used directly.
    - Otherwise, on first run, if `./.env` exists in the current working directory and the OS state directory does not have a `.env` yet, `./.env` is automatically imported into the private OS state directory (with restricted permissions) before generating any missing credentials.
@@ -53,29 +57,38 @@ antigravity-gemini-mcp [OPTIONS]
 - `-h`, `--help`: displays CLI usage.
 - `-V`, `--version`: prints crate name and version.
 
+## Build, CI & Release Verification
+
+All testing, linting, and cross-platform builds run in **GitHub Actions** so you do not need to keep a large local `target/` directory inside the repository:
+
+- **CI (`.github/workflows/ci.yml`)**: runs `cargo test`, `cargo test --no-default-features`, and `cargo clippy --all-targets -- -D warnings` on `windows-latest`, `ubuntu-latest`, and `macos-latest` for every push/PR to `integration`, then purges GitHub Actions caches automatically.
+- **Release (`.github/workflows/release.yml`)**: triggered on `v*` tags; compiles and publishes verified release archives for Windows (`x86_64`), Linux (`x86_64`, `aarch64`), macOS (`x86_64`, `aarch64`), Android (`aarch64-linux-android`), and iOS (`aarch64-apple-ios` staticlib), then removes temporary workflow artifacts and caches.
+- **Verify a build locally without compiling**: download the published release archive via `gh release download <tag>`, verify with `--version` / `--help` / `--print-plugin-config`, and deploy the binary directly.
+- **Manual cache purge (if needed)**: `gh cache delete --all`.
+- **Optional local compile**: if you do compile locally, set `CARGO_TARGET_DIR` to a temp directory outside cloud-synced folders (e.g., `CARGO_TARGET_DIR=/tmp/ag-mcp-target`) and remove it afterward.
+
 ## Platform Notes
 
 ### Windows, Linux & macOS
 
-Build and run natively:
+Run the downloaded release binary (or build with an external `CARGO_TARGET_DIR`):
 
 ```sh
-cargo build --release
-./target/release/antigravity-gemini-mcp --print-plugin-config
+./antigravity-gemini-mcp --print-plugin-config
 ```
 
 On Windows `run_terminal_command` executes via `powershell.exe` (`-NoProfile -NonInteractive -Command`) and cleans up timed-out process trees with `taskkill`. On Linux and macOS it uses `$SHELL` (when executable) or `/bin/sh -c`.
 
 ### Android (Termux + Native Rust Library)
 
-- **Termux CLI**: compile for `aarch64-linux-android` (or directly inside Termux with `cargo build --release`). Shell resolution checks `$PREFIX/bin/sh`, `$SHELL`, and `/system/bin/sh`.
+- **Termux CLI**: download the `aarch64-linux-android` release archive (or compile inside Termux). Shell resolution checks `$PREFIX/bin/sh`, `$SHELL`, and `/system/bin/sh`.
 - **Native Android App**: link the `staticlib` / `rlib` crate and invoke `antigravity_gemini_mcp::run_server()` or `antigravity_gemini_mcp::run_stdio()` from your Tokio runtime.
 
 ### iOS
 
 The iOS app sandbox does not allow spawning arbitrary background shell daemons or child subprocesses. On iOS:
 
-1. **Embedded Rust library**: build with `cargo build --release --lib --no-default-features --target aarch64-apple-ios` to produce `libantigravity_gemini_mcp.a` (file + two-way bridge + OAuth HTTP core without shell/local-RPC dependencies). If compiled with `shell`, `run_terminal_command` gracefully reports that shell execution is unsupported in the iOS sandbox.
+1. **Embedded Rust library**: download the `aarch64-apple-ios-staticlib` release archive (built with `--lib --no-default-features`) containing `libantigravity_gemini_mcp.a` (file + two-way bridge + OAuth HTTP core without shell/local-RPC dependencies). If compiled with `shell`, `run_terminal_command` gracefully reports that shell execution is unsupported in the iOS sandbox.
 2. **Remote MCP client**: connect iOS clients to a desktop/server instance of `antigravity-gemini-mcp` exposed over Cloudflare Tunnel (`PUBLIC_BASE_URL` / `ALLOWED_HOSTS`) or Tailscale.
 
 ## Security Architecture

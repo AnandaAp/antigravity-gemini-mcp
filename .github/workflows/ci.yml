@@ -5,6 +5,11 @@ on:
     branches: [integration]
   pull_request:
     branches: [integration]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -29,3 +34,13 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Clippy (--no-default-features)
         run: cargo clippy --all-targets --no-default-features -- -D warnings
+
+  purge-cache:
+    needs: test-and-lint
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Purge GitHub Actions caches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh cache delete --all --repo "$GITHUB_REPOSITORY" || true

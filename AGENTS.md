@@ -35,15 +35,18 @@ Guidelines for coding agents working in this repository.
 - **Endpoint & Header Hardening**: enforce `X-Frame-Options: DENY`, strict CSP (`default-src 'none'`), `SameSite=Strict; HttpOnly` CSRF cookies, and `MCP_ENDPOINT_KEY` on `/oauth/authorize`; keep per-client rate limiting (`429` + `Retry-After: 60`) on `/oauth/authorize`, `/oauth/token`, and `/mcp`; never add wildcard CORS (`Access-Control-Allow-Origin: *`).
 - **Filesystem & Concurrency Safety**: validate all tool paths through `validate_local_path` (blocking traversal into `protected_dir` / `data_dir`), acquire OS file locks (`acquire_file_lock`) around state mutations, and write sensitive files via `write_private_file` (restricted ACL / `0o600`).
 
-## 5. Required Verification Commands
+## 5. Build, Verification & Storage Workflow (GitHub Actions First)
 
-Before committing, run all of the following and confirm zero errors/warnings:
+- **Do NOT leave a local `target/` directory inside the repository**, especially when the workspace lives inside a cloud-synced folder where multi-gigabyte Cargo build artifacts rapidly exhaust cloud storage quota.
+- **Verify changes via GitHub Actions**:
+  1. Run a leak audit (`git grep`) before pushing to ensure zero personal paths, domains, IPs, or secrets are tracked.
+  2. Push changes to `integration` (or a PR branch) so `.github/workflows/ci.yml` executes `cargo test`, `cargo test --no-default-features`, `cargo clippy --all-targets -- -D warnings`, and `cargo clippy --all-targets --no-default-features -- -D warnings` across `windows-latest`, `ubuntu-latest`, and `macos-latest`.
+  3. Inspect CI status with `gh run list` / `gh run view <run-id>` and confirm all jobs pass.
+  4. When runtime verification or deployment is needed, tag a release (`vX.Y.Z`) so `.github/workflows/release.yml` builds all platform binaries, then download the verified artifact with `gh release download vX.Y.Z` into an outside-repo local bin directory (e.g., `%LOCALAPPDATA%\antigravity-gemini-mcp\bin` or `~/.local/bin`).
+- **Keep GitHub Actions storage clean**: both `ci.yml` and `release.yml` automatically purge caches (and `release.yml` deletes temporary workflow artifacts after uploading release assets). You can also purge manually with:
 
-```sh
-cargo test
-cargo test --no-default-features
-cargo clippy --all-targets -- -D warnings
-cargo clippy --all-targets --no-default-features -- -D warnings
-```
+  ```sh
+  gh cache delete --all
+  ```
 
-Also run a leak audit across all tracked and staged files to ensure zero personal paths, domains, IPs, or tokens were introduced.
+- **If a local Cargo check is ever strictly necessary**: always point `CARGO_TARGET_DIR` to an external temp path outside cloud sync (e.g., `CARGO_TARGET_DIR=/tmp/ag-mcp-target` or `$env:TEMP\ag-mcp-target`) and delete it once finished.
