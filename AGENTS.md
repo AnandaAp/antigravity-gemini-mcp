@@ -1,6 +1,53 @@
 # AGENTS.md — antigravity-gemini-mcp
 
-Guidelines for coding agents working in this repository.
+Guidelines for AI coding agents (Claude / Claude Code, ChatGPT / Codex, Gemini CLI / Desktop, Antigravity, etc.) working in or setting up this repository.
+
+## 0. First-Time Setup & Antigravity Plugin Bootstrap (All AI Agents)
+
+When a user clones this repository and asks you to set it up, install it, or connect it to Antigravity, **proactively build and validate the local Antigravity plugin bundle** for their OS using the steps below (never hardcoding another user's paths, domains, or secrets):
+
+1. **Install the binary outside cloud-synced folders**:
+   - Prefer downloading the latest prebuilt archive from GitHub Releases (`gh release download --repo <owner>/antigravity-gemini-mcp`) into a local bin directory:
+     - Windows: `%LOCALAPPDATA%\antigravity-gemini-mcp\bin\antigravity-gemini-mcp.exe`
+     - macOS / Linux: `~/.local/bin/antigravity-gemini-mcp` (ensure `chmod +x`)
+   - Only compile locally if no prebuilt artifact fits, and always set `CARGO_TARGET_DIR` to an external temp path outside cloud sync.
+2. **Create the Antigravity plugin directory**:
+   - Windows: `%USERPROFILE%\.gemini\config\plugins\antigravity-gemini-mcp\`
+   - macOS / Linux: `~/.gemini/config/plugins/antigravity-gemini-mcp/`
+3. **Generate the required plugin files** (resolving all paths dynamically for the current user's OS):
+   - **`plugin.json`**: valid manifest with `name`, `displayName`, `version`, `description`, and `suggestedPrompts`.
+   - **`mcp_config.json`**: run `<binary> --print-plugin-config` to generate the exact `mcpServers` block pointing to `<binary> --stdio`.
+   - **`hooks.json`**: register **both `SessionStart` and `PreInvocation`** hooks using **absolute paths** so Antigravity's dynamic port (`ANTIGRAVITY_LS_ADDRESS`) and CSRF token (`ANTIGRAVITY_CSRF_TOKEN`) auto-sync whenever Antigravity restarts (even when resuming an existing chat):
+     ```json
+     {
+       "sync-antigravity-bridge": {
+         "SessionStart": [
+           {
+             "type": "command",
+             "command": "\"<ABSOLUTE_HOOK_COMMAND>\"",
+             "timeout": 5
+           }
+         ],
+         "PreInvocation": [
+           {
+             "type": "command",
+             "command": "\"<ABSOLUTE_HOOK_COMMAND>\"",
+             "timeout": 5
+           }
+         ]
+       }
+     }
+     ```
+     - Valid Antigravity hook events are `SessionStart`, `PreInvocation`, `PostInvocation`, `Stop`, `PreToolUse`, and `PostToolUse`. Do **not** use `UserPromptSubmit`.
+     - **Hook script (`hooks/session-sync.js` or a tiny shell/PowerShell wrapper around `<binary> --sync-env`)**:
+       - Must always write `{}` + newline to `stdout` and exit `0` (so it never blocks Antigravity sessions when env vars are absent).
+       - Should skip disk writes (no-op) when `lsAddress`, `csrfToken`, and `projectId` match the existing `antigravity_state.json`.
+       - When values change, persist atomically (`tmp` + rename) into the OS state directory's `data/antigravity_state.json` with restricted permissions (`icacls` on Windows, `0o600` on Unix).
+   - **Optional but recommended**: add `rules/AGENTS.md` (short workspace/bridge rules) and `skills/antigravity-gemini-mcp/SKILL.md` (runbook for HTTP daemon, tunnel, and bridge inbox).
+4. **Validate and activate**:
+   - If `agy` is installed, run `agy plugin validate --strict "<plugin-dir>"` and confirm `Validation passed` with 0 warnings.
+   - Dry-run the hook script against a temp `DATA_DIR` to verify `{}` stdout, no-op skip on unchanged values, and atomic update on changed values.
+   - Tell the user to reload plugins or restart Antigravity once so the new plugin and hooks activate.
 
 ## 1. Ponytail Engineering Rules
 

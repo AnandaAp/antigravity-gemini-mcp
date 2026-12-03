@@ -13,6 +13,39 @@ Cross-platform Rust MCP (Model Context Protocol) server and two-way bridge conne
   - `antigravity`: enables `antigravity_*` Language Server RPC & transcript tools
   - `--no-default-features`: builds with file + bridge tools only (ideal for sandboxed mobile embedding)
 
+## AI-Assisted Setup & Antigravity Plugin (Claude, ChatGPT, Gemini, Antigravity)
+
+This repository includes agent-ready bootstrap instructions in [`AGENTS.md`](AGENTS.md). After cloning, you can ask **any** AI coding agent (**Claude / Claude Code**, **ChatGPT / Codex**, **Gemini CLI / Desktop**, or **Antigravity**) to install the binary and build your Antigravity plugin automatically:
+
+> *"Read `AGENTS.md` and `README.md`, install the latest release binary for my OS, and create + validate the Antigravity plugin bundle with auto-sync hooks."*
+
+### What the Antigravity Plugin Contains
+
+The plugin lives in `~/.gemini/config/plugins/antigravity-gemini-mcp/` (`%USERPROFILE%\.gemini\config\plugins\antigravity-gemini-mcp\` on Windows):
+
+```text
+antigravity-gemini-mcp/
+├── plugin.json             # Plugin manifest (name, displayName, version, description, suggestedPrompts)
+├── mcp_config.json         # Generated via `antigravity-gemini-mcp --print-plugin-config` (--stdio mode)
+├── hooks.json              # Auto-sync hooks on `SessionStart` and `PreInvocation` (absolute paths)
+├── hooks/
+│   └── session-sync.js     # Persists ANTIGRAVITY_LS_ADDRESS & ANTIGRAVITY_CSRF_TOKEN only when changed
+├── rules/AGENTS.md         # (Optional) Bridge & workspace rules for Antigravity
+└── skills/                 # (Optional) Operational runbook skill
+```
+
+### Why Auto-Sync Hooks Matter
+
+Antigravity rotates its local Language Server port and CSRF token across restarts and injects `ANTIGRAVITY_LS_ADDRESS` / `ANTIGRAVITY_CSRF_TOKEN` only into child processes it spawns (hooks and agent terminals). Wiring **both `SessionStart` and `PreInvocation`** in `hooks.json` with **absolute paths** ensures `antigravity_state.json` stays up to date automatically — even when resuming an existing conversation — without manually running `--sync-env` every time.
+
+Validate the plugin bundle with:
+
+```sh
+agy plugin validate --strict ~/.gemini/config/plugins/antigravity-gemini-mcp
+```
+
+Then reload plugins or restart Antigravity once to activate it.
+
 ## Quick Start & `.env` Configuration
 
 No personal hostnames, paths, or secrets are hardcoded in this repository, and `.env` is gitignored.
