@@ -1019,6 +1019,7 @@ pub async fn run_server_with_config(mut config: AppConfig) -> Result<(), String>
     let listen_port = config.port;
     let client_id = config.oauth_client_id.clone();
     let client_secret = mask_secret(&config.oauth_client_secret);
+    let env_file_str = config.env_path.display().to_string();
     let default_cwd = config.default_cwd.display().to_string();
     let data_dir_str = config.data_dir.display().to_string();
 
@@ -1088,6 +1089,7 @@ pub async fn run_server_with_config(mut config: AppConfig) -> Result<(), String>
     }
     println!("OAuth Client ID     : {client_id}");
     println!("OAuth Client Secret : {client_secret}");
+    println!("Env File            : {env_file_str}");
     println!("Data Directory      : {data_dir_str}");
     println!("Default CWD         : {default_cwd}");
 
@@ -1172,6 +1174,7 @@ mod tests {
 
     fn test_app_config(dir: PathBuf) -> AppConfig {
         AppConfig {
+            env_path: dir.join(".env"),
             data_dir: dir.join("data"),
             protected_dir: dir.join("protected"),
             host_override: Some("127.0.0.1".to_string()),

@@ -30,6 +30,7 @@ pub fn mask_secret(secret: &str) -> String {
 
 #[derive(Clone)]
 pub struct AppConfig {
+    pub env_path: PathBuf,
     pub data_dir: PathBuf,
     pub protected_dir: PathBuf,
     pub host_override: Option<String>,
@@ -49,6 +50,7 @@ pub struct AppConfig {
 impl fmt::Debug for AppConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AppConfig")
+            .field("env_path", &self.env_path)
             .field("data_dir", &self.data_dir)
             .field("protected_dir", &self.protected_dir)
             .field("host_override", &self.host_override)
@@ -352,6 +354,17 @@ fn dynamic_default_cwd() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+fn import_local_env_if_missing(env_path: &Path, cwd: Option<&Path>) {
+    if env_path.exists() {
+        return;
+    }
+    if let Some(local_env) = cwd.map(|d| d.join(".env")).filter(|p| p.is_file())
+        && let Ok(bytes) = fs::read(&local_env)
+    {
+        let _ = write_private_file(env_path, &bytes);
+    }
+}
+
 pub fn ensure_env_and_config() -> AppConfig {
     let local_base = default_base_dir();
     let _ = fs::create_dir_all(&local_base);
@@ -362,6 +375,9 @@ pub fn ensure_env_and_config() -> AppConfig {
         .as_deref()
         .map(normalize_path)
         .unwrap_or_else(|| local_base.join(".env"));
+    if env_override.is_none() {
+        import_local_env_if_missing(&env_path, std::env::current_dir().ok().as_deref());
+    }
     let protected_dir = env_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -451,6 +467,7 @@ pub fn ensure_env_and_config() -> AppConfig {
     let allowed_hosts = parse_allowed_hosts(get_non_empty("ALLOWED_HOSTS").as_deref());
 
     AppConfig {
+        env_path,
         data_dir,
         protected_dir,
         host_override,
@@ -542,6 +559,7 @@ mod tests {
         assert_eq!(mask_secret("abcd12345"), "****");
 
         let cfg = AppConfig {
+            env_path: PathBuf::from(".env"),
             data_dir: PathBuf::from("data"),
             protected_dir: PathBuf::from("protected"),
             host_override: Some("127.0.0.1".to_string()),
@@ -618,5 +636,36 @@ mod tests {
         }
         assert_eq!(fs::read_to_string(dir.join("data.json")).unwrap(), "{\"v\":2}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_local_env_if_missing_copies_when_target_missing_and_preserves_existing() {
+        let root = std::env::temp_dir().join(format!("ag-mcp-env-import-{}", random_hex::<4>()));
+        let cwd_dir = root.join("repo");
+        let state_dir = root.join("state");
+        fs::create_dir_all(&cwd_dir).unwrap();
+        let target_env = state_dir.join(".env");
+
+        fs::write(
+            cwd_dir.join(".env"),
+            "PORT=4000\nPUBLIC_BASE_URL=https://mcp.example.com\n",
+        )
+        .unwrap();
+
+        import_local_env_if_missing(&target_env, Some(&cwd_dir));
+        assert!(target_env.is_file());
+        let parsed = parse_env_file(&target_env);
+        assert!(parsed.contains(&("PORT".to_string(), "4000".to_string())));
+        assert!(parsed.contains(&(
+            "PUBLIC_BASE_URL".to_string(),
+            "https://mcp.example.com".to_string()
+        )));
+
+        fs::write(cwd_dir.join(".env"), "PORT=9999\n").unwrap();
+        import_local_env_if_missing(&target_env, Some(&cwd_dir));
+        let parsed_after = parse_env_file(&target_env);
+        assert!(parsed_after.contains(&("PORT".to_string(), "4000".to_string())));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

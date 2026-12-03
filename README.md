@@ -13,9 +13,23 @@ Cross-platform Rust MCP (Model Context Protocol) server and two-way bridge conne
   - `antigravity`: enables `antigravity_*` Language Server RPC & transcript tools
   - `--no-default-features`: builds with file + bridge tools only (ideal for sandboxed mobile embedding)
 
-## First-Run Auto-Configuration
+## Quick Start & `.env` Configuration
 
-When started without an existing `.env`, `antigravity-gemini-mcp` creates its state directory and `.env` automatically with private permissions:
+No personal hostnames, paths, or secrets are hardcoded in this repository, and `.env` is gitignored.
+
+1. **Copy the template and customize for your device/domain** (if cloning or running from a release folder):
+
+   ```sh
+   cp .env.example .env
+   ```
+
+   Edit `.env` with your own values (`PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `DEFAULT_CWD`, `ANTIGRAVITY_APP_DATA_DIR`, `ALLOWED_REDIRECT_URIS`). Leave `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, and `MCP_ENDPOINT_KEY` unset — they are generated automatically on first run.
+
+2. **How `.env` is loaded and stored**:
+
+   - If `ENV_PATH` is set (e.g., `ENV_PATH=/path/to/.env`), that file is used directly.
+   - Otherwise, on first run, if `./.env` exists in the current working directory and the OS state directory does not have a `.env` yet, `./.env` is automatically imported into the private OS state directory (with restricted permissions) before generating any missing credentials.
+   - You can also edit the `.env` inside your OS state directory directly at any time (the startup banner prints `Env File : <path>`):
 
 | Platform | Default State Directory |
 | --- | --- |
@@ -24,7 +38,7 @@ When started without an existing `.env`, `antigravity-gemini-mcp` creates its st
 | Linux / Android (Termux) | `$XDG_DATA_HOME/antigravity-gemini-mcp` or `$HOME/.local/share/antigravity-gemini-mcp` |
 | iOS (embedded lib) | `$HOME/Library/Application Support/antigravity-gemini-mcp` |
 
-Override with `ENV_PATH`, `DATA_DIR`, or other variables documented in [`.env.example`](.env.example).
+See [`.env.example`](.env.example) for all supported variables (`PORT`, `HOST`, `PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `ALLOWED_REDIRECT_URIS`, `DEFAULT_CWD`, `DATA_DIR`, `ANTIGRAVITY_APP_DATA_DIR`, `ENV_PATH`).
 
 ## CLI Usage
 

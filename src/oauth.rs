@@ -1402,6 +1402,7 @@ mod tests {
 
     fn test_oauth_config(dir: &Path) -> AppConfig {
         AppConfig {
+            env_path: dir.join(".env"),
             data_dir: dir.join("data"),
             protected_dir: dir.join("protected"),
             host_override: Some("127.0.0.1".to_string()),
@@ -1690,6 +1691,7 @@ mod tests {
     fn get_base_url_and_www_authenticate_reject_poisoned_forwarded_headers() {
         let dir = std::env::temp_dir();
         let mut cfg = AppConfig {
+            env_path: dir.join(".env"),
             data_dir: dir.clone(),
             protected_dir: dir.join("protected"),
             host_override: None,

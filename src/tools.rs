@@ -1850,6 +1850,7 @@ mod tests {
 
     fn test_cfg(dir: &Path) -> AppConfig {
         AppConfig {
+            env_path: dir.join(".env"),
             data_dir: dir.join("mcp_data"),
             protected_dir: dir.join("mcp_protected"),
             host_override: Some("127.0.0.1".to_string()),
