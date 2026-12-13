@@ -150,6 +150,63 @@ pub fn register_bridge_client(
     Some(entry)
 }
 
+pub fn ensure_bridge_client(
+    data_dir: &Path,
+    client_id: &str,
+    default_name: &str,
+    transport: &str,
+) -> Option<BridgeClient> {
+    let trimmed_id = client_id.trim();
+    if trimmed_id.is_empty() {
+        return None;
+    }
+    let _guard = BRIDGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _file_lock = acquire_file_lock(data_dir, ".bridge.lock");
+    let path = data_dir.join("bridge_clients.json");
+    let mut clients: BTreeMap<String, BridgeClient> = load_json(&path, BTreeMap::new());
+    let now = now_millis();
+    let ttl_cutoff = iso_utc_from_millis(now.saturating_sub(BRIDGE_CLIENT_TTL_MS));
+    clients.retain(|_, c| c.last_seen_at >= ttl_cutoff);
+
+    let normalized_id = normalize_client_id(trimmed_id);
+    let now_str = iso_utc_from_millis(now);
+    let entry = if let Some(prev) = clients.get(&normalized_id) {
+        BridgeClient {
+            id: normalized_id.clone(),
+            name: prev.name.clone(),
+            version: prev.version.clone(),
+            transport: if prev.transport.is_empty() {
+                transport.to_string()
+            } else {
+                prev.transport.clone()
+            },
+            last_seen_at: now_str,
+        }
+    } else {
+        let resolved_name = if default_name.trim().is_empty() {
+            normalized_id.as_str()
+        } else {
+            default_name.trim()
+        };
+        BridgeClient {
+            id: normalized_id.clone(),
+            name: resolved_name.to_string(),
+            version: None,
+            transport: transport.to_string(),
+            last_seen_at: now_str,
+        }
+    };
+    clients.insert(normalized_id, entry.clone());
+    if clients.len() > MAX_BRIDGE_CLIENTS {
+        let mut sorted: Vec<(String, BridgeClient)> = clients.into_iter().collect();
+        sorted.sort_by(|a, b| b.1.last_seen_at.cmp(&a.1.last_seen_at));
+        sorted.truncate(MAX_BRIDGE_CLIENTS);
+        clients = sorted.into_iter().collect();
+    }
+    save_json(&path, &clients);
+    Some(entry)
+}
+
 pub fn list_bridge_clients(data_dir: &Path) -> Vec<BridgeClient> {
     let _guard = BRIDGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _file_lock = acquire_file_lock(data_dir, ".bridge.lock");

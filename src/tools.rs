@@ -1,6 +1,6 @@
 use crate::bridge::{
-    list_bridge_clients, normalize_client_id, post_bridge_message, read_bridge_messages,
-    register_bridge_client,
+    ensure_bridge_client, list_bridge_clients, normalize_client_id, post_bridge_message,
+    read_bridge_messages, register_bridge_client,
 };
 #[cfg(feature = "antigravity")]
 use crate::config::load_antigravity_connection;
@@ -178,6 +178,28 @@ fn resolve_caller_identity(ctx: &ToolContext) -> CallerIdentity {
         base_id: fallback_id,
         name: "Unknown Client".to_string(),
     }
+}
+
+fn resolve_caller_identity_with_as(
+    ctx: &ToolContext,
+    as_override: Option<&str>,
+) -> CallerIdentity {
+    if let Some(raw) = as_override.map(str::trim).filter(|s| !s.is_empty()) {
+        let normalized = normalize_client_id(raw);
+        if let Some(client) = ensure_bridge_client(&ctx.config.data_dir, &normalized, raw, "http") {
+            return CallerIdentity {
+                id: client.id.clone(),
+                base_id: client.id,
+                name: client.name,
+            };
+        }
+        return CallerIdentity {
+            id: normalized.clone(),
+            base_id: normalized,
+            name: raw.to_string(),
+        };
+    }
+    resolve_caller_identity(ctx)
 }
 
 pub fn list_tools_json(include_stdio_tools: bool) -> Value {
@@ -452,6 +474,10 @@ pub fn list_tools_json(include_stdio_tools: bool) -> Value {
                     "reply_to_id": {
                         "type": "string",
                         "description": "Optional message ID being replied to."
+                    },
+                    "as": {
+                        "type": "string",
+                        "description": "Optional sender client ID override (e.g. \"gemini-web\") for stateless HTTP clients that do not persist mcp-session-id."
                     }
                 },
                 "required": ["to", "message"],
@@ -477,6 +503,10 @@ pub fn list_tools_json(include_stdio_tools: bool) -> Value {
                     "mark_as_read": {
                         "type": "boolean",
                         "description": "Mark returned messages as read (default true)."
+                    },
+                    "as": {
+                        "type": "string",
+                        "description": "Optional recipient client ID override (e.g. \"gemini-web\") to read messages addressed to this alias in stateless HTTP mode."
                     }
                 },
                 "additionalProperties": false,
@@ -1895,11 +1925,12 @@ pub async fn call_tool(ctx: &ToolContext, name: &str, raw_args: Option<Value>) -
             let message = req_str(args, "message", &mut errs);
             let subject = opt_str(args, "subject", &mut errs);
             let reply_to_id = opt_str(args, "reply_to_id", &mut errs);
+            let as_override = opt_str(args, "as", &mut errs);
             validate_bridge_lengths(subject, message, &mut errs);
             if !errs.is_empty() {
                 return validation_err(name, errs);
             }
-            let caller = resolve_caller_identity(ctx);
+            let caller = resolve_caller_identity_with_as(ctx, as_override);
             let saved = post_bridge_message(
                 &ctx.config.data_dir,
                 &caller.id,
@@ -1923,10 +1954,11 @@ pub async fn call_tool(ctx: &ToolContext, name: &str, raw_args: Option<Value>) -
             let from = opt_str(args, "from", &mut errs);
             let unread_only = opt_bool(args, "unread_only", &mut errs);
             let mark_as_read = opt_bool(args, "mark_as_read", &mut errs);
+            let as_override = opt_str(args, "as", &mut errs);
             if !errs.is_empty() {
                 return validation_err(name, errs);
             }
-            let caller = resolve_caller_identity(ctx);
+            let caller = resolve_caller_identity_with_as(ctx, as_override);
             let target_ids = if !caller.base_id.is_empty() && caller.base_id != caller.id {
                 vec![caller.id.clone(), caller.base_id.clone()]
             } else {
@@ -2400,6 +2432,65 @@ mod tests {
         .await;
         assert_eq!(subj_err["isError"], true);
         assert!(subj_err["content"][0]["text"].as_str().unwrap().contains("-32602"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn stateless_as_override_sets_sender_and_recipient_identity() {
+        let dir = std::env::temp_dir().join(format!("ag-mcp-as-override-{}", random_hex::<4>()));
+        let cfg = test_cfg(&dir);
+        let ctx = ToolContext {
+            config: cfg.clone(),
+            transport: "http",
+            session_id: None,
+            client_info: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            custom_alias: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            fallback: FallbackIdentity {
+                id: "gemini-xxxx".to_string(),
+                name: "Gemini".to_string(),
+                version: None,
+            },
+            include_stdio_tools: false,
+        };
+
+        let send_res = call_tool(
+            &ctx,
+            "bridge_send_message",
+            Some(json!({
+                "to": "windows-worker",
+                "message": "ping",
+                "as": "Gemini Web"
+            })),
+        )
+        .await;
+        assert_ne!(send_res["isError"], true);
+        assert!(send_res["content"][0]["text"].as_str().unwrap().contains("from \"gemini-web\""));
+
+        let _ = post_bridge_message(
+            &cfg.data_dir,
+            "windows-worker",
+            Some("windows-worker"),
+            "gemini-web",
+            Some("Re: ping"),
+            "pong",
+            None,
+        );
+
+        let read_res = call_tool(
+            &ctx,
+            "bridge_read_messages",
+            Some(json!({
+                "as": "gemini-web",
+                "unread_only": true,
+                "mark_as_read": true
+            })),
+        )
+        .await;
+        assert_ne!(read_res["isError"], true);
+        let body_text = read_res["content"][0]["text"].as_str().unwrap();
+        assert!(body_text.contains("\"to\": \"gemini-web\""));
+        assert!(body_text.contains("pong"));
 
         let _ = fs::remove_dir_all(&dir);
     }
