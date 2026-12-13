@@ -97,7 +97,55 @@ Choose the deployment mode that fits your setup (both use the exact same binary)
 | Linux / Android (Termux) | `$XDG_DATA_HOME/antigravity-gemini-mcp` or `$HOME/.local/share/antigravity-gemini-mcp` |
 | iOS (embedded lib) | `$HOME/Library/Application Support/antigravity-gemini-mcp` |
 
-See [`.env.example`](.env.example) for all supported variables (`PORT`, `HOST`, `PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `ALLOWED_REDIRECT_URIS`, `DEFAULT_CWD`, `DATA_DIR`, `ANTIGRAVITY_APP_DATA_DIR`, `AGY_CLI_BIN`, `RELAY_TARGET_CLIENT`, `RELAY_TIMEOUT_MS`, `RELAY_OFFLINE_STALE_SECS`, `ENV_PATH`).
+See [`.env.example`](.env.example) for all supported variables (`PORT`, `HOST`, `PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `ALLOWED_REDIRECT_URIS`, `DEFAULT_CWD`, `DATA_DIR`, `ANTIGRAVITY_APP_DATA_DIR`, `AGY_CLI_BIN`, `RELAY_TARGET_CLIENT`, `RELAY_TIMEOUT_MS`, `RELAY_OFFLINE_STALE_SECS`, `BRIDGE_URL`, `WORKER_ID`, `WORKER_POLL_MS`, `ENV_PATH`).
+
+## Serving `/mcp` over HTTPS (Required by Gemini, Claude, etc.)
+
+Remote MCP clients (such as Gemini, Claude, and other cloud connectors) require an `https://` endpoint rather than plain `http://`. Because `antigravity-gemini-mcp` listens on plain HTTP (`127.0.0.1:3847`), terminate TLS in front of it using any of the three options below and set `PUBLIC_BASE_URL=https://mcp.example.com` + `ALLOWED_HOSTS=mcp.example.com` in `.env`:
+
+1. **Cloudflare Tunnel (Recommended — works behind NAT with no open firewall ports):**
+   - Authenticate and create a named tunnel:
+     ```sh
+     cloudflared tunnel login
+     cloudflared tunnel create my-mcp-tunnel
+     cloudflared tunnel route dns my-mcp-tunnel mcp.example.com
+     ```
+   - Configure `~/.cloudflared/config.yml` (set `protocol: http2` if UDP/QUIC is blocked on your network):
+     ```yaml
+     tunnel: <TUNNEL_ID>
+     credentials-file: /path/to/.cloudflared/<TUNNEL_ID>.json
+     protocol: http2
+
+     ingress:
+       - hostname: mcp.example.com
+         service: http://127.0.0.1:3847
+       - service: http_status:404
+     ```
+   - Run `cloudflared tunnel --config /path/to/config.yml run` (or install it as a systemd/Windows service). Your MCP URL is `https://mcp.example.com/mcp`.
+
+2. **Reverse Proxy with Automatic TLS (Caddy / Nginx on a VPS):**
+   - Example `Caddyfile`:
+     ```caddy
+     mcp.example.com {
+         reverse_proxy 127.0.0.1:3847
+     }
+     ```
+   - Caddy automatically provisions a Let's Encrypt certificate and forwards `X-Forwarded-Proto` / `Host`.
+
+3. **Tailscale Serve (Private HTTPS inside your Tailnet only):**
+   - If your MCP client runs on a device inside your own Tailscale network and you do not want public internet exposure:
+     ```sh
+     tailscale serve --bg 3847
+     ```
+   - Set `PUBLIC_BASE_URL` and `ALLOWED_HOSTS` in `.env` to your `https://<node>.<tailnet>.ts.net` hostname, then restart `antigravity-gemini-mcp`.
+
+4. **Verify your final HTTPS MCP endpoint (`https://<domain>/mcp`):**
+   - Confirm health and OAuth metadata resolve over HTTPS:
+     ```sh
+     curl -sS https://<domain>/health
+     curl -sS https://<domain>/.well-known/oauth-authorization-server
+     ```
+   - Use **`https://<domain>/mcp`** (e.g. `https://mcp.example.com/mcp` or `https://<node>.<tailnet>.ts.net/mcp`) as the MCP Server URL in Gemini, Claude, or any remote MCP client.
 
 ## CLI Usage
 
