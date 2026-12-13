@@ -107,6 +107,7 @@ antigravity-gemini-mcp [OPTIONS]
 
 - **(no flags)**: starts the HTTP + OAuth 2.1 MCP server (binds `127.0.0.1:3847` plus detected Tailscale IPv4 unless `HOST` is overridden).
 - `--stdio`: runs the stdio MCP bridge (for local MCP hosts such as Antigravity).
+- `--worker`: runs the built-in cross-platform bridge worker (zero Node.js required; polls `BRIDGE_URL` as `WORKER_ID` — defaults to `<os>-worker` — executes tools in-process, and replies with `reply_to_id`).
 - `--sync-env`: reads `ANTIGRAVITY_LS_ADDRESS`, `ANTIGRAVITY_CSRF_TOKEN`, and optional `ANTIGRAVITY_PROJECT_ID` from the environment and persists `antigravity_state.json`.
 - `--print-plugin-config`: prints a ready-to-paste `mcp_config.json` snippet populated with the current executable and platform paths.
 - `-h`, `--help`: displays CLI usage.
@@ -134,35 +135,43 @@ Run the downloaded release binary (or build with an external `CARGO_TARGET_DIR`)
 
 On Windows `run_terminal_command` executes via `powershell.exe` (`-NoProfile -NonInteractive -Command`) and cleans up timed-out process trees with `taskkill`. On Linux and macOS it uses `$SHELL` (when executable) or `/bin/sh -c`.
 
-#### Windows Worker 24/7 Background & Auto-Start (Pure Auto-Relay)
+#### Cross-Platform Worker (`--worker` / `run_worker()`) — Auto-Start 24/7
 
-When running a 24/7 public hub (e.g. a VPS with `RELAY_TARGET_CLIENT=windows-worker`), set up the Windows worker so it runs silently in the background and starts automatically on boot:
+Every platform uses the **exact same Rust binary** (`antigravity-gemini-mcp --worker`, no Node.js required) and defaults `WORKER_ID` dynamically to `<os>-worker` (`windows-worker`, `linux-worker`, `macos-worker`, `android-worker`, `ios-worker`):
 
-1. **Prepare the runtime directory** outside cloud-synced folders (e.g. `%LOCALAPPDATA%\antigravity-gemini-mcp\`):
-   - Place `antigravity-gemini-mcp.exe` in `bin\`.
-   - Configure `.env` with `BRIDGE_URL=https://mcp.example.com` (your hub URL) and optional `AGY_CLI_BIN=%LOCALAPPDATA%\agy\bin\agy.exe`, plus `vps.env` (or `.env`) with the hub's `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`.
-2. **Create `bridge-worker.js`** in `%LOCALAPPDATA%\antigravity-gemini-mcp\` that:
-   - Spawns `bin\antigravity-gemini-mcp.exe --stdio` locally.
-   - Connects to `BRIDGE_URL` (retrying every 5s if DNS/network isn't ready yet at boot), polls `bridge_read_messages` with `as: "windows-worker"`, executes requested tools locally, and always replies via `bridge_send_message` (`to: m.from`, `reply_to_id: m.id`, `as: "windows-worker"`, `message: <result>`).
-3. **Create a hidden launcher `run-hidden.vbs`** in `%LOCALAPPDATA%\antigravity-gemini-mcp\` so no console window pops up:
-   ```vbscript
-   Set sh = CreateObject("WScript.Shell")
-   sh.CurrentDirectory = CreateObject("Scripting.FileSystemObject").GetParentFolderName(WScript.ScriptFullName)
-   cmd = "cmd.exe /c node.exe """ & sh.CurrentDirectory & "\bridge-worker.js"" >> """ & sh.CurrentDirectory & "\logs\worker.log"" 2>&1"
-   sh.Run cmd, 0, False
-   ```
-4. **Register a Windows Scheduled Task** from an **Administrator PowerShell** (survives reboots, runs on battery & AC, auto-restarts on failure):
-   ```powershell
-   $Base = "$env:LOCALAPPDATA\antigravity-gemini-mcp"
-   New-Item -ItemType Directory -Force -Path "$Base\logs" | Out-Null
-   $action = New-ScheduledTaskAction -Execute "wscript.exe" -Argument "`"$Base\run-hidden.vbs`"" -WorkingDirectory $Base
-   $trigger = New-ScheduledTaskTrigger -AtStartup
-   $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
-   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Days 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
-   Register-ScheduledTask -TaskName "MCPWindowsWorker" -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force
-   Start-ScheduledTask -TaskName "MCPWindowsWorker"
-   ```
-5. **Keep Tailscale unattended** (if connecting over Tailscale): run `tailscale set --unattended` so Tailscale reconnects automatically after reboot.
+1. **Configure `.env`** (in your OS state dir, or `vps.env` alongside it):
+   - `BRIDGE_URL=https://mcp.example.com` (or Tailscale `http://<hub-tailscale-ip>:3847` — required for iOS sandbox)
+   - `BRIDGE_OAUTH_CLIENT_ID` & `BRIDGE_OAUTH_CLIENT_SECRET` (or `OAUTH_CLIENT_ID` / `OAUTH_CLIENT_SECRET` in `vps.env`)
+   - Optional: `WORKER_ID=<custom-id>`, `WORKER_POLL_MS=2500`, `AGY_CLI_BIN=<path-to-agy>`
+2. **Register auto-start for your OS:**
+   - **Windows (Task Scheduler, hidden on boot):**
+     Create `run-hidden.vbs` in `%LOCALAPPDATA%\antigravity-gemini-mcp\`:
+     ```vbscript
+     Set sh = CreateObject("WScript.Shell")
+     sh.CurrentDirectory = CreateObject("Scripting.FileSystemObject").GetParentFolderName(WScript.ScriptFullName)
+     cmd = "cmd.exe /c """ & sh.CurrentDirectory & "\bin\antigravity-gemini-mcp.exe"" --worker >> """ & sh.CurrentDirectory & "\logs\worker.log"" 2>&1"
+     sh.Run cmd, 0, False
+     ```
+     Then in **Administrator PowerShell**:
+     ```powershell
+     $Base = "$env:LOCALAPPDATA\antigravity-gemini-mcp"
+     New-Item -ItemType Directory -Force -Path "$Base\logs" | Out-Null
+     $action = New-ScheduledTaskAction -Execute "wscript.exe" -Argument "`"$Base\run-hidden.vbs`"" -WorkingDirectory $Base
+     $trigger = New-ScheduledTaskTrigger -AtStartup
+     $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Days 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
+     Register-ScheduledTask -TaskName "MCPWindowsWorker" -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force
+     Start-ScheduledTask -TaskName "MCPWindowsWorker"
+     ```
+   - **Linux (`systemd` user service):**
+     Create `~/.config/systemd/user/antigravity-mcp-worker.service` (`ExecStart=%h/.local/bin/antigravity-gemini-mcp --worker`, `Restart=always`, `RestartSec=5`), then run `systemctl --user enable --now antigravity-mcp-worker`.
+   - **macOS (`launchd` LaunchAgent):**
+     Create `~/Library/LaunchAgents/com.antigravity.mcp.worker.plist` with `ProgramArguments: ["~/.local/bin/antigravity-gemini-mcp", "--worker"]`, `RunAtLoad: true`, `KeepAlive: true`, then `launchctl load -w ~/Library/LaunchAgents/com.antigravity.mcp.worker.plist`.
+   - **Android (Termux / `Termux:Boot`):**
+     Install the `aarch64-linux-android` binary into `$PREFIX/bin/antigravity-gemini-mcp` and add a `~/.termux/boot/start-mcp-worker.sh` script (`termux-wake-lock; nohup antigravity-gemini-mcp --worker >> ~/.local/share/antigravity-gemini-mcp/worker.log 2>&1 &`). For native Android apps, call `antigravity_gemini_mcp::run_worker()` from your Tokio runtime.
+   - **iOS (`staticlib`):**
+     Link `libantigravity_gemini_mcp.a` (`aarch64-apple-ios-staticlib`, built with `--no-default-features`) and call `antigravity_gemini_mcp::run_worker()` from your app's Tokio runtime with `BRIDGE_URL` pointing to your hub over Tailscale `http://` (file + bridge tools execute inside the app sandbox).
+3. **Keep Tailscale unattended** (if connecting over Tailscale): run `tailscale set --unattended` on Windows/Linux/macOS.
 
 ### Android (Termux + Native Rust Library)
 

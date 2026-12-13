@@ -3,6 +3,9 @@ pub mod config;
 pub mod oauth;
 pub mod platform;
 pub mod tools;
+pub mod worker;
+
+pub use worker::run_worker;
 
 use axum::Router;
 use axum::body::{Body, Bytes};

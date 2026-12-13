@@ -60,7 +60,7 @@ When a user clones this repository and asks you to set it up, install it, or con
 ## 2. Dynamic Config / Zero-Hardcoding Rule
 
 - **NEVER** hardcode personal usernames, home directory paths (e.g., `/home/<user>` or user-specific Windows paths), private domains, Tailscale IPs, OAuth secrets, or tokens in code, tests, scripts, or docs.
-- All environment-specific values (`PORT`, `HOST`, `PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `ALLOWED_REDIRECT_URIS`, `DEFAULT_CWD`, `DATA_DIR`, `ANTIGRAVITY_APP_DATA_DIR`, `AGY_CLI_BIN`, `RELAY_TARGET_CLIENT`, `RELAY_TIMEOUT_MS`, `RELAY_OFFLINE_STALE_SECS`, `ENV_PATH`) must resolve dynamically via `.env` / environment variables and platform defaults in `src/config.rs` and `src/platform.rs`.
+- All environment-specific values (`PORT`, `HOST`, `PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `ALLOWED_REDIRECT_URIS`, `DEFAULT_CWD`, `DATA_DIR`, `ANTIGRAVITY_APP_DATA_DIR`, `AGY_CLI_BIN`, `RELAY_TARGET_CLIENT`, `RELAY_TIMEOUT_MS`, `RELAY_OFFLINE_STALE_SECS`, `BRIDGE_URL`, `WORKER_ID`, `WORKER_POLL_MS`, `BRIDGE_OAUTH_CLIENT_ID`, `BRIDGE_OAUTH_CLIENT_SECRET`, `ENV_PATH`) must resolve dynamically via `.env` / environment variables and platform defaults in `src/config.rs`, `src/platform.rs`, and `src/worker.rs`.
 - Whenever adding or changing a configuration key, document it in `.env.example` and `README.md`.
 - Never commit `.env` or secret material; keep generated credentials exclusively in the private OS state directory (or `ENV_PATH`).
 

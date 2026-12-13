@@ -1,4 +1,4 @@
-use antigravity_gemini_mcp::{format_plugin_config, run_server, run_stdio, sync_env};
+use antigravity_gemini_mcp::{format_plugin_config, run_server, run_stdio, run_worker, sync_env};
 
 fn print_help() {
     println!(
@@ -8,6 +8,7 @@ fn print_help() {
            {name} [OPTIONS]\n\n\
          OPTIONS:\n    \
            --stdio                 Run in stdio MCP bridge mode\n    \
+           --worker                Run in cross-platform bridge worker mode (polls BRIDGE_URL)\n    \
            --sync-env              Persist ANTIGRAVITY_LS_ADDRESS, ANTIGRAVITY_CSRF_TOKEN,\n                            \
                                    and optional ANTIGRAVITY_PROJECT_ID from env\n    \
            --print-plugin-config   Print a ready-to-paste mcp_config.json snippet\n    \
@@ -49,6 +50,13 @@ async fn main() {
             },
             "--stdio" => {
                 if let Err(e) = run_stdio().await {
+                    eprintln!("Error: {e}");
+                    std::process::exit(1);
+                }
+                return;
+            }
+            "--worker" => {
+                if let Err(e) = run_worker().await {
                     eprintln!("Error: {e}");
                     std::process::exit(1);
                 }
