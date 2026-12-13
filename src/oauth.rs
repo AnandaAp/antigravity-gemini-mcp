@@ -1420,6 +1420,7 @@ mod tests {
             allowed_hosts: vec!["mcp.example.com".to_string()],
             local_tailscale_ip: Some("100.64.0.10".to_string()),
             require_auth_ignored_env: false,
+            agy_cli_bin: None,
         }
     }
 
@@ -1706,6 +1707,7 @@ mod tests {
             allowed_hosts: vec!["mcp.example.com".to_string()],
             local_tailscale_ip: Some("100.64.0.10".to_string()),
             require_auth_ignored_env: false,
+            agy_cli_bin: None,
         };
 
         // Untrusted X-Forwarded-Host is ignored; allowlisted Host wins
