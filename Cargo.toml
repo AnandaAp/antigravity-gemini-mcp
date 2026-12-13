@@ -1,6 +1,6 @@
 [package]
 name = "antigravity-gemini-mcp"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 description = "Cross-platform OAuth 2.1 + PKCE MCP server and two-way bridge for Antigravity and Gemini clients"
 license = "MIT"

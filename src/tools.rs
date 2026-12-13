@@ -1404,9 +1404,9 @@ async fn run_agy_cli_command(
 #[cfg(feature = "antigravity")]
 fn map_model_tier_to_cli(tier: &str) -> Option<&'static str> {
     match tier {
-        "flash_lite" => Some("gemini-2.5-flash-lite"),
-        "flash" => Some("gemini-2.5-flash"),
-        "pro" => Some("gemini-2.5-pro"),
+        "flash_lite" => Some("Gemini 4 Hydrogen (Low)"),
+        "flash" => Some("Gemini 4 Hydrogen (Medium)"),
+        "pro" => Some("Gemini 4 Carbon (High)"),
         _ => None,
     }
 }
@@ -2056,9 +2056,9 @@ mod agy_cli_fallback_tests {
 
     #[test]
     fn map_model_tier_maps_expected_tiers() {
-        assert_eq!(map_model_tier_to_cli("flash_lite"), Some("gemini-2.5-flash-lite"));
-        assert_eq!(map_model_tier_to_cli("flash"), Some("gemini-2.5-flash"));
-        assert_eq!(map_model_tier_to_cli("pro"), Some("gemini-2.5-pro"));
+        assert_eq!(map_model_tier_to_cli("flash_lite"), Some("Gemini 4 Hydrogen (Low)"));
+        assert_eq!(map_model_tier_to_cli("flash"), Some("Gemini 4 Hydrogen (Medium)"));
+        assert_eq!(map_model_tier_to_cli("pro"), Some("Gemini 4 Carbon (High)"));
         assert_eq!(map_model_tier_to_cli("unknown"), None);
     }
 
