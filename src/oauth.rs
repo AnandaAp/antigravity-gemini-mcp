@@ -1421,6 +1421,9 @@ mod tests {
             local_tailscale_ip: Some("100.64.0.10".to_string()),
             require_auth_ignored_env: false,
             agy_cli_bin: None,
+            relay_target_client: None,
+            relay_timeout_ms: 120_000,
+            relay_offline_stale_secs: 30,
         }
     }
 
@@ -1708,6 +1711,9 @@ mod tests {
             local_tailscale_ip: Some("100.64.0.10".to_string()),
             require_auth_ignored_env: false,
             agy_cli_bin: None,
+            relay_target_client: None,
+            relay_timeout_ms: 120_000,
+            relay_offline_stale_secs: 30,
         };
 
         // Untrusted X-Forwarded-Host is ignored; allowlisted Host wins

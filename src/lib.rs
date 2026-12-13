@@ -1190,6 +1190,9 @@ mod tests {
             local_tailscale_ip: None,
             require_auth_ignored_env: false,
             agy_cli_bin: None,
+            relay_target_client: None,
+            relay_timeout_ms: 120_000,
+            relay_offline_stale_secs: 30,
         }
     }
 

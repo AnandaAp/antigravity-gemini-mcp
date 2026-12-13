@@ -1,6 +1,6 @@
 use crate::bridge::{
-    ensure_bridge_client, list_bridge_clients, normalize_client_id, post_bridge_message,
-    read_bridge_messages, register_bridge_client,
+    ensure_bridge_client, is_bridge_client_online, list_bridge_clients, normalize_client_id,
+    post_bridge_message, read_bridge_messages, register_bridge_client, take_bridge_reply,
 };
 #[cfg(feature = "antigravity")]
 use crate::config::load_antigravity_connection;
@@ -1516,6 +1516,96 @@ async fn fallback_agy_cli_list_conversations(
     }))
 }
 
+fn is_relayable_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "run_terminal_command"
+            | "read_local_file"
+            | "write_local_file"
+            | "list_directory"
+            | "antigravity_create_conversation"
+            | "antigravity_list_conversations"
+            | "antigravity_get_conversation"
+            | "antigravity_read_transcript"
+    )
+}
+
+async fn relay_tool_call(
+    ctx: &ToolContext,
+    target_raw: &str,
+    name: &str,
+    args_val: &Value,
+) -> Value {
+    let target_id = normalize_client_id(target_raw);
+    if ctx.config.relay_offline_stale_secs > 0
+        && is_bridge_client_online(
+            &ctx.config.data_dir,
+            &target_id,
+            ctx.config.relay_offline_stale_secs,
+        )
+        .is_none()
+    {
+        return text_result(
+            format!(
+                "Relay target \"{target_id}\" is offline (last seen more than {}s ago or never connected). Ensure the Windows laptop and AnlianMCPWindowsWorker are running.",
+                ctx.config.relay_offline_stale_secs
+            ),
+            true,
+        );
+    }
+
+    let caller = resolve_caller_identity(ctx);
+    let payload = json!({
+        "tool": name,
+        "arguments": args_val
+    });
+    let req_msg = post_bridge_message(
+        &ctx.config.data_dir,
+        &caller.id,
+        Some(&caller.name),
+        &target_id,
+        Some(&format!("relay:{name}")),
+        &payload.to_string(),
+        None,
+    );
+
+    let deadline = tokio::time::Instant::now()
+        + std::time::Duration::from_millis(ctx.config.relay_timeout_ms);
+    loop {
+        if let Some(reply) = take_bridge_reply(&ctx.config.data_dir, &req_msg.id) {
+            if let Ok(parsed) = serde_json::from_str::<Value>(&reply.body)
+                && let Some(obj) = parsed.as_object()
+            {
+                if obj.get("content").is_some_and(|v| v.is_array())
+                    || obj.get("isError").is_some_and(|v| v.is_boolean())
+                {
+                    return parsed;
+                }
+                if obj.get("ok").and_then(|v| v.as_bool()) == Some(false)
+                    && let Some(err_val) = obj.get("error")
+                {
+                    let err_text = err_val
+                        .as_str()
+                        .map(str::to_string)
+                        .unwrap_or_else(|| err_val.to_string());
+                    return text_result(err_text, true);
+                }
+            }
+            return text_result(reply.body, false);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return text_result(
+                format!(
+                    "Timed out after {}s waiting for relay target \"{target_id}\" to execute \"{name}\".",
+                    ctx.config.relay_timeout_ms / 1000
+                ),
+                true,
+            );
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
+}
+
 pub async fn call_tool(ctx: &ToolContext, name: &str, raw_args: Option<Value>) -> Value {
     let args_val = match raw_args {
         None | Some(Value::Null) => Value::Object(Map::new()),
@@ -1524,6 +1614,12 @@ pub async fn call_tool(ctx: &ToolContext, name: &str, raw_args: Option<Value>) -
     let Some(args) = args_val.as_object() else {
         return validation_err(name, vec!["Expected object".to_string()]);
     };
+
+    if let Some(ref target_raw) = ctx.config.relay_target_client
+        && is_relayable_tool(name)
+    {
+        return relay_tool_call(ctx, target_raw, name, &args_val).await;
+    }
 
     match name {
         #[cfg(feature = "shell")]
@@ -2129,6 +2225,9 @@ mod tests {
             local_tailscale_ip: None,
             require_auth_ignored_env: false,
             agy_cli_bin: None,
+            relay_target_client: None,
+            relay_timeout_ms: 120_000,
+            relay_offline_stale_secs: 30,
         }
     }
 
@@ -2491,6 +2590,107 @@ mod tests {
         let body_text = read_res["content"][0]["text"].as_str().unwrap();
         assert!(body_text.contains("\"to\": \"gemini-web\""));
         assert!(body_text.contains("pong"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn relay_mode_never_executes_locally_and_reports_offline_target() {
+        let dir = std::env::temp_dir().join(format!("ag-mcp-relay-off-{}", random_hex::<4>()));
+        let mut cfg = test_cfg(&dir);
+        let secret_file = dir.join("work.txt");
+        let _ = fs::create_dir_all(&dir);
+        fs::write(&secret_file, "LOCAL_HOST_DATA_DO_NOT_LEAK").unwrap();
+        cfg.default_cwd = dir.clone();
+        cfg.relay_target_client = Some("windows-worker".to_string());
+        cfg.relay_offline_stale_secs = 30;
+
+        let ctx = ToolContext {
+            config: cfg,
+            transport: "http",
+            session_id: Some("s1".to_string()),
+            client_info: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            custom_alias: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            fallback: FallbackIdentity {
+                id: "gemini".to_string(),
+                name: "Gemini".to_string(),
+                version: None,
+            },
+            include_stdio_tools: false,
+        };
+
+        let res = call_tool(
+            &ctx,
+            "read_local_file",
+            Some(json!({ "file_path": secret_file.to_string_lossy() })),
+        )
+        .await;
+        assert_eq!(res["isError"], true);
+        let text = res["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("offline"));
+        assert!(!text.contains("LOCAL_HOST_DATA_DO_NOT_LEAK"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn relay_mode_forwards_tool_call_and_returns_worker_reply() {
+        let dir = std::env::temp_dir().join(format!("ag-mcp-relay-ok-{}", random_hex::<4>()));
+        let mut cfg = test_cfg(&dir);
+        cfg.relay_target_client = Some("windows-worker".to_string());
+        cfg.relay_timeout_ms = 5_000;
+        cfg.relay_offline_stale_secs = 30;
+
+        ensure_bridge_client(&cfg.data_dir, "windows-worker", "windows-worker", "http");
+
+        let data_dir_bg = cfg.data_dir.clone();
+        let worker_task = tokio::spawn(async move {
+            for _ in 0..30 {
+                let msgs = read_bridge_messages(
+                    &data_dir_bg,
+                    Some(&["windows-worker".to_string()]),
+                    None,
+                    true,
+                    true,
+                    10,
+                );
+                if let Some(req) = msgs.into_iter().next() {
+                    let reply_payload = json!({
+                        "content": [{ "type": "text", "text": "[DIR] WindowsProject" }]
+                    });
+                    post_bridge_message(
+                        &data_dir_bg,
+                        "windows-worker",
+                        Some("windows-worker"),
+                        &req.from,
+                        Some("Re: relay:list_directory"),
+                        &reply_payload.to_string(),
+                        Some(&req.id),
+                    );
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        });
+
+        let ctx = ToolContext {
+            config: cfg,
+            transport: "http",
+            session_id: Some("s2".to_string()),
+            client_info: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            custom_alias: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            fallback: FallbackIdentity {
+                id: "gemini".to_string(),
+                name: "Gemini".to_string(),
+                version: None,
+            },
+            include_stdio_tools: false,
+        };
+
+        let res = call_tool(&ctx, "list_directory", Some(json!({}))).await;
+        let _ = worker_task.await;
+        assert_ne!(res["isError"], true);
+        assert_eq!(res["content"][0]["text"], "[DIR] WindowsProject");
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -316,6 +316,48 @@ pub fn read_bridge_messages(
         .collect()
 }
 
+pub fn is_bridge_client_online(
+    data_dir: &Path,
+    client_id: &str,
+    max_age_secs: u64,
+) -> Option<String> {
+    let _guard = BRIDGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _file_lock = acquire_file_lock(data_dir, ".bridge.lock");
+    let path = data_dir.join("bridge_clients.json");
+    let clients: BTreeMap<String, BridgeClient> = load_json(&path, BTreeMap::new());
+    let normalized_id = normalize_client_id(client_id);
+    let entry = clients.get(&normalized_id)?;
+    if max_age_secs == 0 {
+        return Some(entry.last_seen_at.clone());
+    }
+    let cutoff = iso_utc_from_millis(now_millis().saturating_sub(max_age_secs.saturating_mul(1000)));
+    if entry.last_seen_at >= cutoff {
+        Some(entry.last_seen_at.clone())
+    } else {
+        None
+    }
+}
+
+pub fn take_bridge_reply(data_dir: &Path, reply_to_id: &str) -> Option<BridgeMessage> {
+    if reply_to_id.is_empty() {
+        return None;
+    }
+    let _guard = BRIDGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _file_lock = acquire_file_lock(data_dir, ".bridge.lock");
+    let path = data_dir.join("bridge_messages.json");
+    let mut messages: Vec<BridgeMessage> = load_json(&path, Vec::new());
+    let idx = messages
+        .iter()
+        .position(|m| m.reply_to_id.as_deref() == Some(reply_to_id))?;
+    if messages[idx].status != "read" {
+        messages[idx].status = "read".to_string();
+        messages[idx].read_at = Some(now_iso());
+    }
+    let found = messages[idx].clone();
+    save_json(&path, &messages);
+    Some(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

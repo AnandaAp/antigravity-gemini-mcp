@@ -46,6 +46,9 @@ pub struct AppConfig {
     pub local_tailscale_ip: Option<String>,
     pub require_auth_ignored_env: bool,
     pub agy_cli_bin: Option<String>,
+    pub relay_target_client: Option<String>,
+    pub relay_timeout_ms: u64,
+    pub relay_offline_stale_secs: u64,
 }
 
 impl fmt::Debug for AppConfig {
@@ -66,6 +69,9 @@ impl fmt::Debug for AppConfig {
             .field("public_base_url", &self.public_base_url)
             .field("allowed_hosts", &self.allowed_hosts)
             .field("agy_cli_bin", &self.agy_cli_bin)
+            .field("relay_target_client", &self.relay_target_client)
+            .field("relay_timeout_ms", &self.relay_timeout_ms)
+            .field("relay_offline_stale_secs", &self.relay_offline_stale_secs)
             .finish()
     }
 }
@@ -468,6 +474,14 @@ pub fn ensure_env_and_config() -> AppConfig {
     let public_base_url = normalize_public_base_url(get_non_empty("PUBLIC_BASE_URL").as_deref());
     let allowed_hosts = parse_allowed_hosts(get_non_empty("ALLOWED_HOSTS").as_deref());
     let agy_cli_bin = get_non_empty("AGY_CLI_BIN");
+    let relay_target_client = get_non_empty("RELAY_TARGET_CLIENT");
+    let relay_timeout_ms = get_non_empty("RELAY_TIMEOUT_MS")
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(120_000)
+        .clamp(1_000, 600_000);
+    let relay_offline_stale_secs = get_non_empty("RELAY_OFFLINE_STALE_SECS")
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(30);
 
     AppConfig {
         env_path,
@@ -486,6 +500,9 @@ pub fn ensure_env_and_config() -> AppConfig {
         local_tailscale_ip: None,
         require_auth_ignored_env,
         agy_cli_bin,
+        relay_target_client,
+        relay_timeout_ms,
+        relay_offline_stale_secs,
     }
 }
 
@@ -579,6 +596,9 @@ mod tests {
             local_tailscale_ip: None,
             require_auth_ignored_env: false,
             agy_cli_bin: None,
+            relay_target_client: None,
+            relay_timeout_ms: 120_000,
+            relay_offline_stale_secs: 30,
         };
         assert_eq!(mask_secret("secret_token_never_log_me"), "****");
         let dbg = format!("{cfg:?}");
