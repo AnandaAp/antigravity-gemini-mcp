@@ -45,6 +45,7 @@ pub struct AppConfig {
     pub allowed_hosts: Vec<String>,
     pub local_tailscale_ip: Option<String>,
     pub require_auth_ignored_env: bool,
+    pub agy_cli_bin: Option<String>,
 }
 
 impl fmt::Debug for AppConfig {
@@ -64,6 +65,7 @@ impl fmt::Debug for AppConfig {
             .field("allowed_redirect_uris", &self.allowed_redirect_uris)
             .field("public_base_url", &self.public_base_url)
             .field("allowed_hosts", &self.allowed_hosts)
+            .field("agy_cli_bin", &self.agy_cli_bin)
             .finish()
     }
 }
@@ -465,6 +467,7 @@ pub fn ensure_env_and_config() -> AppConfig {
     );
     let public_base_url = normalize_public_base_url(get_non_empty("PUBLIC_BASE_URL").as_deref());
     let allowed_hosts = parse_allowed_hosts(get_non_empty("ALLOWED_HOSTS").as_deref());
+    let agy_cli_bin = get_non_empty("AGY_CLI_BIN");
 
     AppConfig {
         env_path,
@@ -482,6 +485,7 @@ pub fn ensure_env_and_config() -> AppConfig {
         allowed_hosts,
         local_tailscale_ip: None,
         require_auth_ignored_env,
+        agy_cli_bin,
     }
 }
 
@@ -574,6 +578,7 @@ mod tests {
             allowed_hosts: vec!["mcp.example.com".to_string()],
             local_tailscale_ip: None,
             require_auth_ignored_env: false,
+            agy_cli_bin: None,
         };
         assert_eq!(mask_secret("secret_token_never_log_me"), "****");
         let dbg = format!("{cfg:?}");

@@ -308,6 +308,74 @@ pub fn shell_label() -> &'static str {
     }
 }
 
+
+#[cfg(feature = "antigravity")]
+pub fn discover_agy_cli(override_bin: Option<&str>) -> Option<PathBuf> {
+    if let Some(raw) = override_bin.map(str::trim).filter(|s| !s.is_empty()) {
+        let p = normalize_path(raw);
+        if p.is_file() {
+            return Some(p);
+        }
+        return Some(PathBuf::from(raw));
+    }
+
+    #[cfg(target_os = "ios")]
+    {
+        None
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    {
+        #[cfg(windows)]
+        let mut candidates: Vec<PathBuf> = vec![PathBuf::from("agy.exe"), PathBuf::from("agy")];
+        #[cfg(not(windows))]
+        let mut candidates: Vec<PathBuf> = vec![PathBuf::from("agy")];
+
+        #[cfg(windows)]
+        {
+            if let Some(local) = env_non_empty("LOCALAPPDATA") {
+                let base = normalize_path(&local);
+                candidates.push(base.join("agy").join("bin").join("agy.exe"));
+                candidates.push(base.join("Programs").join("Antigravity").join("bin").join("agy.exe"));
+                candidates.push(base.join("Programs").join("Antigravity").join("agy.exe"));
+            }
+            if let Some(home) = home_dir() {
+                candidates.push(home.join(".local").join("bin").join("agy.exe"));
+            }
+        }
+
+        #[cfg(not(windows))]
+        {
+            if let Some(home) = home_dir() {
+                candidates.push(home.join(".local").join("bin").join("agy"));
+                candidates.push(home.join(".agy").join("bin").join("agy"));
+            }
+            candidates.push(PathBuf::from("/usr/local/bin/agy"));
+            candidates.push(PathBuf::from("/usr/bin/agy"));
+            #[cfg(target_os = "macos")]
+            candidates.push(PathBuf::from("/Applications/Antigravity.app/Contents/Resources/app/bin/agy"));
+        }
+
+        for cand in candidates {
+            if cand.components().count() > 1 {
+                if cand.is_file() {
+                    return Some(cand);
+                }
+                continue;
+            }
+            if let Some(path_var) = env_non_empty("PATH") {
+                for dir in std::env::split_paths(&path_var) {
+                    let full = dir.join(&cand);
+                    if full.is_file() {
+                        return Some(full);
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

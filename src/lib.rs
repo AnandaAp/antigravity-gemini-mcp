@@ -1189,6 +1189,7 @@ mod tests {
             allowed_hosts: vec!["mcp.example.com".to_string()],
             local_tailscale_ip: None,
             require_auth_ignored_env: false,
+            agy_cli_bin: None,
         }
     }
 

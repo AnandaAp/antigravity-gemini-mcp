@@ -1311,6 +1311,184 @@ async fn call_conversation_service(
     .await
 }
 
+#[cfg(feature = "antigravity")]
+const AGY_CLI_TIMEOUT: Duration = Duration::from_secs(120);
+
+#[cfg(feature = "antigravity")]
+async fn read_agy_pipe<R: tokio::io::AsyncRead + Unpin>(
+    mut reader: R,
+    max_bytes: usize,
+    out: Arc<Mutex<Vec<u8>>>,
+) {
+    use tokio::io::AsyncReadExt;
+    let mut buf = [0u8; 8192];
+    loop {
+        match reader.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let mut captured = out.lock().unwrap_or_else(|e| e.into_inner());
+                if captured.len() < max_bytes {
+                    let take = (max_bytes - captured.len()).min(n);
+                    captured.extend_from_slice(&buf[..take]);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "antigravity")]
+async fn run_agy_cli_command(
+    config: &AppConfig,
+    args: &[String],
+    cwd: Option<&Path>,
+    timeout: Duration,
+) -> Result<(Option<i32>, String, String), String> {
+    let Some(bin) = crate::platform::discover_agy_cli(config.agy_cli_bin.as_deref()) else {
+        return Err(
+            "Antigravity Desktop is not running and `agy` CLI executable was not found in PATH or standard install locations. Set `AGY_CLI_BIN` in `.env` or launch Antigravity Desktop.".to_string(),
+        );
+    };
+
+    let mut cmd = tokio::process::Command::new(&bin);
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    if let Some(dir) = cwd.filter(|d| d.exists()) {
+        cmd.current_dir(dir);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(crate::platform::CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to spawn `agy` CLI ({}): {e}", bin.display()))?;
+
+    let stdout_buf = Arc::new(Mutex::new(Vec::new()));
+    let stderr_buf = Arc::new(Mutex::new(Vec::new()));
+    let stdout_handle = child.stdout.take().map(|r| {
+        let b = stdout_buf.clone();
+        tokio::spawn(read_agy_pipe(r, 256 * 1024, b))
+    });
+    let stderr_handle = child.stderr.take().map(|r| {
+        let b = stderr_buf.clone();
+        tokio::spawn(read_agy_pipe(r, 64 * 1024, b))
+    });
+
+    let wait_res = tokio::time::timeout(timeout, child.wait()).await;
+    let code = match wait_res {
+        Ok(Ok(status)) => status.code(),
+        Ok(Err(e)) => return Err(format!("`agy` CLI wait error: {e}")),
+        Err(_) => {
+            let _ = child.kill().await;
+            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            return Err(format!(
+                "`agy` CLI timed out after {}s",
+                timeout.as_secs()
+            ));
+        }
+    };
+
+    if let Some(h) = stdout_handle {
+        let _ = tokio::time::timeout(Duration::from_secs(2), h).await;
+    }
+    if let Some(h) = stderr_handle {
+        let _ = tokio::time::timeout(Duration::from_secs(2), h).await;
+    }
+
+    let stdout = String::from_utf8_lossy(&stdout_buf.lock().unwrap_or_else(|e| e.into_inner())).into_owned();
+    let stderr = String::from_utf8_lossy(&stderr_buf.lock().unwrap_or_else(|e| e.into_inner())).into_owned();
+    Ok((code, stdout, stderr))
+}
+
+#[cfg(feature = "antigravity")]
+fn map_model_tier_to_cli(tier: &str) -> Option<&'static str> {
+    match tier {
+        "flash_lite" => Some("gemini-2.5-flash-lite"),
+        "flash" => Some("gemini-2.5-flash"),
+        "pro" => Some("gemini-2.5-pro"),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "antigravity")]
+async fn fallback_agy_cli_create_conversation(
+    config: &AppConfig,
+    prompt: &str,
+    model_tier: &str,
+    project_id: Option<&str>,
+) -> Result<Value, String> {
+    let mut args = vec![
+        "-p".to_string(),
+        prompt.to_string(),
+        "--output-format".to_string(),
+        "json".to_string(),
+        "--dangerously-skip-permissions".to_string(),
+    ];
+    if let Some(cli_model) = map_model_tier_to_cli(model_tier) {
+        args.push("--model".to_string());
+        args.push(cli_model.to_string());
+    }
+    if let Some(pid) = project_id.filter(|s| !s.is_empty()) {
+        args.push("--project".to_string());
+        args.push(pid.to_string());
+    }
+
+    let (code, stdout, stderr) =
+        run_agy_cli_command(config, &args, Some(&config.default_cwd), AGY_CLI_TIMEOUT).await?;
+    let trimmed = stdout.trim();
+    if code != Some(0) && trimmed.is_empty() {
+        return Err(format!(
+            "`agy` CLI exited with code {}: {}",
+            code.map(|c| c.to_string()).unwrap_or_else(|| "null".to_string()),
+            stderr.trim()
+        ));
+    }
+    if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
+        if let Some(mut obj) = parsed.as_object().cloned() {
+            obj.insert("executionMode".to_string(), Value::String("agy_cli_headless".to_string()));
+            return Ok(Value::Object(obj));
+        }
+        return Ok(json!({
+            "executionMode": "agy_cli_headless",
+            "output": parsed
+        }));
+    }
+    Ok(json!({
+        "executionMode": "agy_cli_headless",
+        "exitCode": code,
+        "response": trimmed,
+        "stderr": stderr.trim()
+    }))
+}
+
+#[cfg(feature = "antigravity")]
+async fn fallback_agy_cli_list_conversations(
+    config: &AppConfig,
+    page_size: usize,
+) -> Result<Value, String> {
+    let args = vec!["conversations".to_string(), "list".to_string()];
+    let (code, stdout, stderr) =
+        run_agy_cli_command(config, &args, Some(&config.default_cwd), Duration::from_secs(20))
+            .await?;
+    if code != Some(0) && stdout.trim().is_empty() {
+        return Err(format!(
+            "`agy conversations list` failed ({}): {}",
+            code.map(|c| c.to_string()).unwrap_or_else(|| "null".to_string()),
+            stderr.trim()
+        ));
+    }
+    let lines: Vec<&str> = stdout.lines().take(page_size + 4).collect();
+    Ok(json!({
+        "executionMode": "agy_cli_headless",
+        "rawListing": lines.join("
+")
+    }))
+}
+
 pub async fn call_tool(ctx: &ToolContext, name: &str, raw_args: Option<Value>) -> Value {
     let args_val = match raw_args {
         None | Some(Value::Null) => Value::Object(Map::new()),
@@ -1513,12 +1691,13 @@ pub async fn call_tool(ctx: &ToolContext, name: &str, raw_args: Option<Value>) -
             if let Some(t) = title.filter(|s| !s.is_empty()) {
                 body.insert("title".to_string(), Value::String(t.to_string()));
             }
+            let tier = model.filter(|s| !s.is_empty()).unwrap_or("flash");
             let eff_project = project_id
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .or_else(|| conn.and_then(|c| c.project_id).filter(|s| !s.is_empty()));
-            if let Some(pid) = eff_project {
-                body.insert("projectId".to_string(), Value::String(pid));
+            if let Some(ref pid) = eff_project {
+                body.insert("projectId".to_string(), Value::String(pid.clone()));
             }
             match call_conversation_service(&ctx.config, "CreateConversation", Value::Object(body))
                 .await
@@ -1527,7 +1706,26 @@ pub async fn call_tool(ctx: &ToolContext, name: &str, raw_args: Option<Value>) -
                     serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".to_string()),
                     false,
                 ),
-                Err(msg) => text_result(msg, true),
+                Err(rpc_err) => {
+                    match fallback_agy_cli_create_conversation(
+                        &ctx.config,
+                        prompt,
+                        tier,
+                        eff_project.as_deref(),
+                    )
+                    .await
+                    {
+                        Ok(cli_data) => text_result(
+                            serde_json::to_string_pretty(&cli_data)
+                                .unwrap_or_else(|_| "{}".to_string()),
+                            false,
+                        ),
+                        Err(cli_err) => text_result(
+                            format!("{rpc_err}\n\nHeadless `agy` CLI fallback also failed: {cli_err}"),
+                            true,
+                        ),
+                    }
+                }
             }
         }
 
@@ -1538,8 +1736,9 @@ pub async fn call_tool(ctx: &ToolContext, name: &str, raw_args: Option<Value>) -
             if !errs.is_empty() {
                 return validation_err(name, errs);
             }
+            let limit = page_size.unwrap_or(10) as usize;
             let payload = json!({
-                "pageSize": page_size.unwrap_or(10),
+                "pageSize": limit,
                 "includeArchived": false,
             });
             match call_conversation_service(&ctx.config, "ListConversations", payload).await {
@@ -1547,7 +1746,17 @@ pub async fn call_tool(ctx: &ToolContext, name: &str, raw_args: Option<Value>) -
                     serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".to_string()),
                     false,
                 ),
-                Err(msg) => text_result(msg, true),
+                Err(rpc_err) => match fallback_agy_cli_list_conversations(&ctx.config, limit).await {
+                    Ok(cli_data) => text_result(
+                        serde_json::to_string_pretty(&cli_data)
+                            .unwrap_or_else(|_| "{}".to_string()),
+                        false,
+                    ),
+                    Err(cli_err) => text_result(
+                        format!("{rpc_err}\n\nHeadless `agy` CLI fallback also failed: {cli_err}"),
+                        true,
+                    ),
+                },
             }
         }
 
@@ -1840,6 +2049,31 @@ pub async fn call_tool(ctx: &ToolContext, name: &str, raw_args: Option<Value>) -
         }
 
         _ => text_result(format!("MCP error -32602: Tool {name} not found"), true),
+    }
+}
+
+
+#[cfg(all(test, feature = "antigravity"))]
+mod agy_cli_fallback_tests {
+    use super::*;
+
+    #[test]
+    fn map_model_tier_maps_expected_tiers() {
+        assert_eq!(map_model_tier_to_cli("flash_lite"), Some("gemini-2.5-flash-lite"));
+        assert_eq!(map_model_tier_to_cli("flash"), Some("gemini-2.5-flash"));
+        assert_eq!(map_model_tier_to_cli("pro"), Some("gemini-2.5-pro"));
+        assert_eq!(map_model_tier_to_cli("unknown"), None);
+    }
+
+    #[test]
+    fn discover_agy_cli_honors_explicit_file_override() {
+        let dir = std::env::temp_dir().join(format!("ag-mcp-cli-test-{}", crate::config::random_hex::<4>()));
+        let _ = std::fs::create_dir_all(&dir);
+        let fake_bin = dir.join("agy-custom.exe");
+        std::fs::write(&fake_bin, b"stub").unwrap();
+        let resolved = crate::platform::discover_agy_cli(Some(fake_bin.to_str().unwrap()));
+        assert_eq!(resolved, Some(fake_bin));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
