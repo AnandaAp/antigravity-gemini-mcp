@@ -1358,10 +1358,7 @@ async fn run_agy_cli_command(
         cmd.current_dir(dir);
     }
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(crate::platform::CREATE_NO_WINDOW);
-    }
+    cmd.creation_flags(crate::platform::CREATE_NO_WINDOW);
 
     let mut child = cmd
         .spawn()
@@ -2099,6 +2096,7 @@ mod tests {
             allowed_hosts: vec!["mcp.example.com".to_string()],
             local_tailscale_ip: None,
             require_auth_ignored_env: false,
+            agy_cli_bin: None,
         }
     }
 
