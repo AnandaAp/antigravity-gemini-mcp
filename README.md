@@ -7,11 +7,20 @@ Cross-platform Rust MCP (Model Context Protocol) server and two-way bridge conne
 - **Zero external runtime dependencies**: single Rust binary (and embeddable `rlib` / `staticlib` library crate).
 - **Auto-configured on first run**: generates `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, and `MCP_ENDPOINT_KEY` using the OS CSPRNG (`getrandom`) and stores them in a private platform-native directory.
 - **Dynamic platform & network detection**: resolves OS-native data directories, shells, and local Tailscale IPv4 addresses automatically.
+- **Pure Auto-Relay mode (`RELAY_TARGET_CLIENT`)**: run a 24/7 public hub (e.g. on a VPS) with zero local shell/file/Antigravity execution on the hub—all execution and Antigravity tools transparently relay to your designated worker client and return its native MCP response.
+- **Stateless HTTP bridge identity (`as`)**: `bridge_send_message` and `bridge_read_messages` accept an optional `as` alias for stateless HTTP clients that do not persist `mcp-session-id` (endpoint stays `/mcp`).
+- **Headless `agy` CLI fallback (`AGY_CLI_BIN`)**: falls back to `agy` CLI headless execution when Antigravity Desktop is closed.
 - **Cargo feature gates**:
   - `default = ["shell", "antigravity"]`
   - `shell`: enables `run_terminal_command`
-  - `antigravity`: enables `antigravity_*` Language Server RPC & transcript tools
+  - `antigravity`: enables `antigravity_*` Language Server RPC, transcript tools, and headless `agy` CLI fallback (`AGY_CLI_BIN`) when Antigravity Desktop is closed
   - `--no-default-features`: builds with file + bridge tools only (ideal for sandboxed mobile embedding)
+
+## Exposed MCP Tools
+
+- **Workspace & Shell:** `run_terminal_command` (`shell`), `read_local_file`, `write_local_file`, `list_directory`
+- **Antigravity (`antigravity`):** `antigravity_create_conversation`, `antigravity_list_conversations`, `antigravity_get_conversation`, `antigravity_read_transcript` (auto-falls back to `agy` CLI headless when Desktop LS is offline)
+- **Two-Way Multi-Client Bridge:** `bridge_list_clients`, `bridge_send_message`, `bridge_read_messages`, `bridge_set_identity`, plus legacy `bridge_send_to_antigravity` / `bridge_read_from_antigravity`. Both `bridge_send_message` and `bridge_read_messages` accept an optional `as` alias for stateless HTTP clients.
 
 ## AI-Assisted Setup & Antigravity Plugin (Claude, ChatGPT, Gemini, Antigravity)
 
@@ -25,13 +34,19 @@ The plugin lives in `~/.gemini/config/plugins/antigravity-gemini-mcp/` (`%USERPR
 
 ```text
 antigravity-gemini-mcp/
-├── plugin.json             # Plugin manifest (name, displayName, version, description, suggestedPrompts)
+├── plugin.json             # Plugin manifest (name, displayName, version, description, logo, suggestedPrompts)
+├── README.md               # Plugin bundle overview
+├── assets/
+│   └── logo.svg            # Plugin icon
 ├── mcp_config.json         # Generated via `antigravity-gemini-mcp --print-plugin-config` (--stdio mode)
 ├── hooks.json              # Auto-sync hooks on `SessionStart` and `PreInvocation` (absolute paths)
 ├── hooks/
-│   └── session-sync.js     # Persists ANTIGRAVITY_LS_ADDRESS & ANTIGRAVITY_CSRF_TOKEN only when changed
-├── rules/AGENTS.md         # (Optional) Bridge & workspace rules for Antigravity
-└── skills/                 # (Optional) Operational runbook skill
+│   └── session-sync.js     # Persists ANTIGRAVITY_LS_ADDRESS & ANTIGRAVITY_CSRF_TOKEN atomically when changed
+├── rules/
+│   └── AGENTS.md           # Bridge rules, auto-sync, CI-first workflow & Plugin Self-Evolution Protocol
+└── skills/
+    └── antigravity-gemini-mcp/
+        └── SKILL.md        # Runbook (Local Standalone / Hybrid Relay, Windows Worker, agy_cli_headless, distilled pitfalls)
 ```
 
 ### Why Auto-Sync Hooks Matter
@@ -46,9 +61,16 @@ agy plugin validate --strict ~/.gemini/config/plugins/antigravity-gemini-mcp
 
 Then reload plugins or restart Antigravity once to activate it.
 
-## Quick Start & `.env` Configuration
+## Quick Start & Deployment Modes
 
 No personal hostnames, paths, or secrets are hardcoded in this repository, and `.env` is gitignored.
+
+Choose the deployment mode that fits your setup (both use the exact same binary):
+
+| Mode | When to use | `.env` setting | Behavior |
+| --- | --- | --- | --- |
+| **1. Local Standalone** *(Single machine, no VPS)* | You want everything running directly on your own computer (like `v1.0.1`) | Leave `RELAY_TARGET_CLIENT` **unset** | All shell, file, Antigravity, and bridge tools execute directly on your machine (expose via Cloudflare Tunnel or Tailscale). Endpoint is online while your machine is awake. |
+| **2. Hybrid 24/7 Relay** *(VPS hub + local worker)* | You have a 24/7 VPS/server and want the public endpoint always reachable | Set `RELAY_TARGET_CLIENT=windows-worker` on the hub | Hub never executes local shell/file/Antigravity tools; all tool calls transparently relay to your local worker (and return a clear offline error if your computer sleeps). |
 
 1. **Install a verified pre-built binary from GitHub Releases** (recommended — avoids multi-gigabyte local Cargo `target/` caches):
 
@@ -60,7 +82,7 @@ No personal hostnames, paths, or secrets are hardcoded in this repository, and `
    cp .env.example .env
    ```
 
-   Edit `.env` with your own values (`PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `DEFAULT_CWD`, `ANTIGRAVITY_APP_DATA_DIR`, `ALLOWED_REDIRECT_URIS`). Leave `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, and `MCP_ENDPOINT_KEY` unset — they are generated automatically on first run.
+   Edit `.env` with your own values (`PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `DEFAULT_CWD`, `ANTIGRAVITY_APP_DATA_DIR`, `ALLOWED_REDIRECT_URIS`, `AGY_CLI_BIN`). For **Hybrid 24/7 Relay**, also set `RELAY_TARGET_CLIENT=windows-worker` (plus optional `RELAY_TIMEOUT_MS` / `RELAY_OFFLINE_STALE_SECS`) **only on the hub** (leave `RELAY_TARGET_CLIENT` unset on the worker), run any Dockerized hub with `network_mode: host` so it can bind `127.0.0.1` + Tailscale IPv4, and set `protocol: http2` in `cloudflared` if UDP/QUIC is blocked. Leave `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, and `MCP_ENDPOINT_KEY` unset — they are generated automatically on first run.
 
 3. **How `.env` is loaded and stored**:
 
@@ -75,7 +97,7 @@ No personal hostnames, paths, or secrets are hardcoded in this repository, and `
 | Linux / Android (Termux) | `$XDG_DATA_HOME/antigravity-gemini-mcp` or `$HOME/.local/share/antigravity-gemini-mcp` |
 | iOS (embedded lib) | `$HOME/Library/Application Support/antigravity-gemini-mcp` |
 
-See [`.env.example`](.env.example) for all supported variables (`PORT`, `HOST`, `PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `ALLOWED_REDIRECT_URIS`, `DEFAULT_CWD`, `DATA_DIR`, `ANTIGRAVITY_APP_DATA_DIR`, `AGY_CLI_BIN`, `ENV_PATH`).
+See [`.env.example`](.env.example) for all supported variables (`PORT`, `HOST`, `PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `ALLOWED_REDIRECT_URIS`, `DEFAULT_CWD`, `DATA_DIR`, `ANTIGRAVITY_APP_DATA_DIR`, `AGY_CLI_BIN`, `RELAY_TARGET_CLIENT`, `RELAY_TIMEOUT_MS`, `RELAY_OFFLINE_STALE_SECS`, `ENV_PATH`).
 
 ## CLI Usage
 
@@ -111,6 +133,36 @@ Run the downloaded release binary (or build with an external `CARGO_TARGET_DIR`)
 ```
 
 On Windows `run_terminal_command` executes via `powershell.exe` (`-NoProfile -NonInteractive -Command`) and cleans up timed-out process trees with `taskkill`. On Linux and macOS it uses `$SHELL` (when executable) or `/bin/sh -c`.
+
+#### Windows Worker 24/7 Background & Auto-Start (Pure Auto-Relay)
+
+When running a 24/7 public hub (e.g. a VPS with `RELAY_TARGET_CLIENT=windows-worker`), set up the Windows worker so it runs silently in the background and starts automatically on boot:
+
+1. **Prepare the runtime directory** outside cloud-synced folders (e.g. `%LOCALAPPDATA%\antigravity-gemini-mcp\`):
+   - Place `antigravity-gemini-mcp.exe` in `bin\`.
+   - Configure `.env` with `BRIDGE_URL=https://mcp.example.com` (your hub URL) and optional `AGY_CLI_BIN=%LOCALAPPDATA%\agy\bin\agy.exe`, plus `vps.env` (or `.env`) with the hub's `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`.
+2. **Create `bridge-worker.js`** in `%LOCALAPPDATA%\antigravity-gemini-mcp\` that:
+   - Spawns `bin\antigravity-gemini-mcp.exe --stdio` locally.
+   - Connects to `BRIDGE_URL` (retrying every 5s if DNS/network isn't ready yet at boot), polls `bridge_read_messages` with `as: "windows-worker"`, executes requested tools locally, and always replies via `bridge_send_message` (`to: m.from`, `reply_to_id: m.id`, `as: "windows-worker"`, `message: <result>`).
+3. **Create a hidden launcher `run-hidden.vbs`** in `%LOCALAPPDATA%\antigravity-gemini-mcp\` so no console window pops up:
+   ```vbscript
+   Set sh = CreateObject("WScript.Shell")
+   sh.CurrentDirectory = CreateObject("Scripting.FileSystemObject").GetParentFolderName(WScript.ScriptFullName)
+   cmd = "cmd.exe /c node.exe """ & sh.CurrentDirectory & "\bridge-worker.js"" >> """ & sh.CurrentDirectory & "\logs\worker.log"" 2>&1"
+   sh.Run cmd, 0, False
+   ```
+4. **Register a Windows Scheduled Task** from an **Administrator PowerShell** (survives reboots, runs on battery & AC, auto-restarts on failure):
+   ```powershell
+   $Base = "$env:LOCALAPPDATA\antigravity-gemini-mcp"
+   New-Item -ItemType Directory -Force -Path "$Base\logs" | Out-Null
+   $action = New-ScheduledTaskAction -Execute "wscript.exe" -Argument "`"$Base\run-hidden.vbs`"" -WorkingDirectory $Base
+   $trigger = New-ScheduledTaskTrigger -AtStartup
+   $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Days 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
+   Register-ScheduledTask -TaskName "MCPWindowsWorker" -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force
+   Start-ScheduledTask -TaskName "MCPWindowsWorker"
+   ```
+5. **Keep Tailscale unattended** (if connecting over Tailscale): run `tailscale set --unattended` so Tailscale reconnects automatically after reboot.
 
 ### Android (Termux + Native Rust Library)
 

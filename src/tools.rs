@@ -1547,7 +1547,7 @@ async fn relay_tool_call(
     {
         return text_result(
             format!(
-                "Relay target \"{target_id}\" is offline (last seen more than {}s ago or never connected). Ensure the Windows laptop and AnlianMCPWindowsWorker are running.",
+                "Relay target \"{target_id}\" is offline (last seen more than {}s ago or never connected). Ensure the target worker host and bridge worker process are running.",
                 ctx.config.relay_offline_stale_secs
             ),
             true,
