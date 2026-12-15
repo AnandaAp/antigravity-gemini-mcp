@@ -1,4 +1,4 @@
-# antigravity-gemini-mcp
+# antigravity-gemini-mcp [![M8ven Score](https://m8ven.ai/badge/mcp/anandaap-antigravity-gemini-mcp-vptnym?v=59f17edceb8f87fa59d2257b74b2a2f7)](https://m8ven.ai/mcp/anandaap-antigravity-gemini-mcp-vptnym?s=readme)
 
 Cross-platform Rust MCP (Model Context Protocol) server and two-way bridge connecting Antigravity, Gemini clients, and local workspaces over HTTP + OAuth 2.1 (PKCE) or stdio.
 
